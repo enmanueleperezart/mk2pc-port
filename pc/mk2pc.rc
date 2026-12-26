@@ -1,0 +1,3 @@
+// Windows: icon + manifest (UTF-8 code page, DPI awareness) embedded in mk2pc.exe
+1 ICON "mk2_win.ico"
+1 24 "mk2pc.manifest"

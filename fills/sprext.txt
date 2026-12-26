@@ -1,0 +1,10 @@
+# Sprites que se alargan: el sprite se vuelve a dibujar como su propia imagen espejo junto a su borde cortado, solo sobre pixeles que nadie ha dibujado.
+# linea:  desplazamiento_hex  AnchoxAlto  left|right  [ajuste]      (left/right = lado de la PANTALLA; una linea por lado; ajuste = pixeles que se acerca la copia al sprite)
+# The Dead Pool: la banda de acido (paleta 19) es mas estrecha que la pantalla. Con la camara en el limite izquierdo su sprite de 244 px (sin voltear) acaba a la izquierda, y en el
+# limite derecho el mismo sprite (volteado) acaba a la derecha: en ambos asoma un triangulo vacio junto a la rampa.
+570439e 244x33 left 2
+570439e 244x33 right 2
+
+# The Portal: las columnas (paleta 19) son dos piezas de 20x97 apiladas por el propio juego. Al saltar, la camara baja la pila y la columna queda cortada en seco con negro encima:
+# se repite la pieza una altura mas arriba (up) solo sobre pixeles vacios y solo dentro de la pagina visible.
+5a1a528 20x97 up

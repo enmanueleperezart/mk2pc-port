@@ -1,0 +1,3 @@
+# Escenarios donde el destello blanco (color de limpieza de pagina = blanco) debe cubrir todo el fotograma
+# nombre BLOQUE indice=valor555 ...
+# pit2_fatality 21 2=1196 3=265b 4=3eff 6=3ade   <- DESACTIVADO: el blanco duraba demasiado y tapaba la explosion del rival en el fatality de Scorpion; vuelve a como viene en el original

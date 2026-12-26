@@ -1,0 +1,5 @@
+# Bordes del escenario: el juego dibuja las capas de suelo/baranda con ancho finito y, al pegarse al limite de la pantalla,
+# queda una franja vacia. Se completa reflejando las columnas vecinas (los adornos son simetricos respecto al corte).
+# spr= (opcional): desplazamientos de los sprites de las capas del escenario; si alguno se dibuja en el fotograma, el parche se aplica aunque la paleta este oscurecida/cambiada (fatality, fundidos).
+# linea:  nombre  firma(bloque:indice=valor555hex ...)  |  regiones  LADO:y0-y1:bloques_de_la_capa(hex,coma)  ...   | fondo=lo-hi (bloques de escenario que se pueden pisar)
+pit2 1b:1=4f39 1b:2=4af9 1b:3=24e8 1b:4=292a 1b:5=2d4b 1b:6=24c8 1b:7=2ce9 1b:8=3df0 19:1=40e6 19:2=456a 19:3=51ae 19:4=456d 1c:1=3d4a 1c:2=352a 1c:3=350a 1c:4=4e75 | LS:0-253:19,1a,1b,1c RP:0-253:19,1a,1b,1c | fondo=19-21 spr=59bda7a,59cb442,59cc7ea,59c33ae,59c6696,59bf90e

@@ -1,0 +1,53 @@
+# Builds the Windows, macOS and Linux packages on GitHub's servers. Nobody has to compile anything by hand and no compiled file is stored in the repository.
+# Push a tag "v*" (e.g. v1.0) to also publish a Release with the three packages. The packages contain NO ROMs and nothing made from them.
+name: Build
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+    tags: ['v*']
+permissions:
+  contents: write
+jobs:
+  windows:
+    runs-on: windows-latest
+    defaults: { run: { shell: 'msys2 {0}' } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: true
+          install: >-
+            mingw-w64-x86_64-gcc mingw-w64-x86_64-cmake mingw-w64-x86_64-ninja mingw-w64-x86_64-SDL2 zip
+      - run: tools/make_win.sh
+      - uses: actions/upload-artifact@v4
+        with: { name: MK2PC-win64, path: builds/MK2PC-win64.zip }
+  macos:
+    runs-on: macos-15-intel   # Intel build (also runs on Apple Silicon through Rosetta)
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install sdl2
+      - run: chmod +x tools/make_mac_app.sh && tools/make_mac_app.sh --dmg
+      - run: cd builds && zip -qry MK2PC-macos.zip "MK2 PC.app"
+      - uses: actions/upload-artifact@v4
+        with: { name: MK2PC-macos, path: builds/MK2PC-macos.zip }
+  linux:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y libsdl2-dev cmake g++
+      - run: chmod +x tools/make_linux.sh && tools/make_linux.sh
+      - uses: actions/upload-artifact@v4
+        with: { name: MK2PC-linux, path: builds/MK2PC-linux-x86_64.tar.gz }
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [windows, macos, linux]
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { path: pkg, merge-multiple: true }
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: pkg/*
+          generate_release_notes: true

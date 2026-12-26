@@ -1,0 +1,15 @@
+build/
+build-*/
+dist/
+builds/
+cmake-build-*/
+roms/
+*.bin
+*.rom
+*.zip
+*.dmg
+*.ini
+screenshots/
+.DS_Store
+.vscode/
+.idea/

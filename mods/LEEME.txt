@@ -1,0 +1,5 @@
+Cada subcarpeta de aqui es un "pack" de mods:  mods/<nombre>/pack.txt + PNGs.
+Cada linea de pack.txt:   <offset hex> <ancho>x<alto> <archivo.png>
+El PNG puede medir 1x, 2x, 3x o 4x el tamano original (8 bits, RGBA, sin entrelazado); el alfa 0 deja ver el original.
+Para obtener los sprites originales ya con su paleta: Menu (Esc) > "Exportar sprites" y juega; salen en la carpeta de datos (mk2pc/mk2pc/export).
+Activa/desactiva los packs en el menu (Esc) > "Mods de sprites". Los originales nunca se modifican.

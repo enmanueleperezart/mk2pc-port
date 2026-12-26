@@ -1,0 +1,9 @@
+# Entradas de paleta que NO se oscurecen de golpe durante un fatality.
+# nombre BLOQUE  indice=valor555  ...   (la firma son entradas que el bloque debe tener ahora mismo: asi solo afecta a ese escenario)
+tower_nubes 4 4=31b1 8=2d90 12=35d2 20=4a77 40=4698
+khans_cielo_1e 1e 1=58e0 10=48a0 19=3c60 28=3420
+khans_cielo_1f 1f 1=28ed 4=24ed 10=49c9 16=3d6b
+# Cielo de The Pit II: nubes y luna
+pit2_nubes_1d 1d 5=006a 6=00ac 7=008b 8=00ab 10=008a 11=00cd
+pit2_nubes_20 20 15=006a 16=00ac 17=008b 27=006b 43=1152 54=1993
+pit2_luna 21 1=004c 9=2e7c 11=263a 12=2219 13=21d8 16=19b6
