@@ -8,17 +8,11 @@
 struct Fills {
     // "No oscurecer" (fills/nodim.txt): palette entries of listed blocks ignore the sudden fatality darkening.
     // Line: name BLOCK_HEX idx=value555hex ...   (signature = entries the block must currently hold, so only that stage is affected)
-    struct NoDim { std::string name; int block = 0; std::vector<std::pair<int, uint16_t>> sig; std::vector<uint16_t> snap; int held = 0; std::vector<uint16_t> ref; int hud = 0; };
+    struct NoDim { std::string name; int block = 0; std::vector<std::pair<int, uint16_t>> sig; std::vector<uint16_t> ref; int hud = 0; };
     std::vector<NoDim> nodim;
     bool nodim_blk[128] = {};
     bool nodim_any = false;
     void load_nodim(const std::string &dir);
-    // true = this palette write is a fatality-style sudden dim of a protected block and must be ignored
-    bool nodim_skip(const uint16_t *palette, uint32_t pi, uint16_t v) const;
-    // Frame-end guard: a stepwise, uniform dimming of a protected block while the HUD palette (block 01) is not fading (fatality fade)
-    // is undone. Returns the brightness (sum of 5-bit channels) given back to the palette.
-    long nodim_frame_end(uint16_t *palette);
-    uint32_t hud_prev = 0;
     // "Destello blanco" (fills/whitefx.txt): stages where a white page-clear flash (palette[0x3f] = white) must cover the whole frame
     // Line: name BLOCK_HEX idx=value555hex ...   (signature of the stage palette)
     std::vector<NoDim> whitefx;
@@ -48,9 +42,14 @@ struct Fills {
     int gap_stable[4] = {0, 0, 0, 0}, gap_m[4] = {0, 0, 0, 0};
     // "Sprites que se alargan" (fills/sprext.txt): a layer sprite that stops short of where the picture needs it (The Dead Pool's acid band ends inside the screen when the
     // camera is at its left limit) is drawn a second time as its own mirror image, right next to its cut edge, only over pixels nothing has drawn yet.
-    // Line: off_hex WxH left|right [shift]   (offset and size as the game's DMA blitter reports them; left/right = side of the SCREEN; one line per side)
-    struct SprExt { uint32_t off = 0; int w = 0, h = 0; bool left = true; int shift = 0; int vert = 0; };   // shift: pixels the copy is moved towards the sprite (its own transparent margin); vert: -1 = the sprite repeated above itself, +1 = below (tiled columns); 0 = horizontal mirror (left/right)
+    // Line: off_hex WxH left|right [shift] [plain|flipped]   (plain / flipped: only when the game draws the sprite that way; offset and size as the game's DMA blitter reports them; left/right = side of the SCREEN; one line per side)
+    struct SprExt { uint32_t off = 0; int w = 0, h = 0; bool left = true; int shift = 0; int vert = 0; int flip = -1; };   // shift: pixels the copy is moved towards the sprite (its own transparent margin); vert: -1 = the sprite repeated above itself, +1 = below (tiled columns); 0 = horizontal mirror (left/right)
     std::vector<SprExt> sprext;
+    // Line: off_hex WxH tile X Y DX DY   : a tile missing in the game's own map: when the sprite is drawn at X,Y it is drawn once more DX,DY further, only over empty pixels.
+    struct Tile { uint32_t off = 0; int w = 0, h = 0, x = 0, y = 0, dx = 0, dy = 0; }; std::vector<Tile> tiles;
+    // Line: off_hex WxH chain off_hex WxH   : a rail made of these two sprites side by side across the whole screen. When the camera is very fast the game places the next
+    // piece one frame late: at that moment the first one is put where it is missing (TUnit::complete_chain).
+    struct Chain { uint32_t off[2] = {0, 0}; int w[2] = {0, 0}, h[2] = {0, 0}; }; Chain chain;
     void load_sprext(const std::string &dir);
     bool has_sprext(uint32_t off, int w, int h) const { for (auto &e : sprext) if (e.off == off && e.w == w && e.h == h) return true; return false; }
     void load(const std::string &dir);   // reads edges.txt, nodim.txt and whitefx.txt from dir (all optional)

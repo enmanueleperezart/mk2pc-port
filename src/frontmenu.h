@@ -139,6 +139,9 @@ struct FrontMenu {
 
     // RAM words of the arcade: 0x601f = 0 only in attract mode; 0x5e50 / 0x5e44 = P1 / P2 health (161 full);
     // 0x6b38 = P1 fighter id; 0x69ce/0x69d0 = round timer digits.
+    // 0x601f is really the state of player 1 and 0x60dc the one of player 2: 0 not playing, 1 playing, 2 continue, 3 choosing a fighter, 4 just chosen.
+    static constexpr int RAM_ST[2] = {0x601f, 0x60dc};
+    static int sel_mode(const uint16_t *r) { const int a = r[RAM_ST[0]]; return a != 2 && r[RAM_ST[1]] == 3 ? 3 : a; }     // 3 while either of them is still choosing
     static bool attract(TUnit &tu) { return tu.ram_data()[0x601f] == 0; }
     static bool in_fight(TUnit &tu)
     {
@@ -188,7 +191,7 @@ struct FrontMenu {
     // ---- SELECT STAGE (VERSUS): once both fighters are chosen, before the "BATTLE" screen. The game takes the stage from word 0x61ac; as every VERSUS match starts
     // from a reset game, left alone it would always be the first one, The Dead Pool.
     std::vector<uint16_t> stage_pic;                                     // STAGES x STAGE_W x STAGE_H, see romdata.h (empty = names only)
-    int sg_sel = STAGES, vs_stage = -1, sg_last = -1, sg_n = 0, sg_t = 0;      // sg_sel: 0..9 stage, 10 = RANDOM (kept from one match to the next)
+    int sg_sel = STAGES, sg_put = 0, vs_stage = -1, sg_last = -1, sg_n = 0, sg_t = 0;      // sg_sel: 0..9 stage, 10 = RANDOM (kept from one match to the next)
     static const char *stage_name(int s)
     {
         static const char *n[STAGES + 1] = {"THE DEAD POOL", "KOMBAT TOMB", "WASTELAND", "THE TOWER", "LIVING FOREST", "THE ARMORY", "THE PIT II", "THE PORTAL", "KAHN'S ARENA", "GORO'S LAIR", "RANDOM"};
@@ -204,9 +207,11 @@ struct FrontMenu {
     }
     bool open_stage(TUnit &tu)                                           // true = the page has just been opened
     {
-        const int mode = tu.ram_data()[0x601f];
-        if (!versus || inject > 0 || mode != 4) { sg_n = 0; return false; }
-        if (vs_stage >= 0 || ++sg_n < 12) return false;
+        const uint16_t *r = tu.ram_data(); const int a = r[RAM_ST[0]], b = r[RAM_ST[1]];
+        if (!versus || inject > 0 || vs_fight_seen || !(a == 1 || a == 4) || !(b == 1 || b == 4)) { sg_n = 0; return false; }
+        // The pictures of the chosen fighters flash first, but never beyond the moment when both are playing (1): soon after it the "BATTLE" screen reads the name of the
+        // stage. When the countdown chooses for somebody the arcade goes straight to it.
+        if (vs_stage >= 0 || (++sg_n < 12 && !(a == 1 && b == 1))) return false;
         sg_n = 0; pause_open = true; set_ingame(true); menu.show_page(P_STAGE); return true;
     }
     bool key_stage(MenuKey k)
@@ -220,7 +225,7 @@ struct FrontMenu {
         case MenuKey::Ok: {
             static std::mt19937 rng(std::random_device{}());
             int s = sg_sel; if (s == STAGES) do s = (int)(rng() % STAGES); while (s == sg_last);         // never the same one twice in a row
-            sg_last = vs_stage = s; snd(1); menu.hide(); input_block = true; break; }
+            sg_last = vs_stage = s; sg_put = 60; snd(1); menu.hide(); input_block = true; break; }
         }
         return true;
     }
@@ -259,7 +264,7 @@ struct FrontMenu {
     {
         if (!versus || inject > 0) return;
         const uint16_t *r = tu.ram_data();
-        if (r[0x601f] == 1) vs_fight_seen = true;
+        if (r[0x601f] == 1 && vs_stage >= 0) vs_fight_seen = true;                 // (from the "BATTLE" screen on)
         // after a match the game may also drop straight into the attract mode (no continue screen at all): that counts as well
         if (versus_auto && (tu.cont_panel || r[0x601f] == 2 || (r[0x601f] == 1 && r[0x6873] == 57376) || (r[0x601f] == 0 && vs_fight_seen))) {   // no continue screen in VERSUS: the game is restarted straight into the character select
             // never the ladder / continue: start VERSUS again exactly as the menu does (game reset: the character select comes back and the
@@ -275,7 +280,7 @@ struct FrontMenu {
     void select_hook(TUnit &tu)
     {
         const uint16_t *r = tu.ram_data();
-        int mode = r[0x601f];
+        int mode = sel_mode(r);
         bool sm = mode == 3;
         // a fresh selection (coming from attract / the continue screen) forgets the previous picks; the screens between ladder fights
         // (which may also report mode 3, arriving from a fight) must not
@@ -286,7 +291,7 @@ struct FrontMenu {
         for (int p = 0; p < 2; p++) {
             bool st = (tu.in1 & (p ? 0x0020 : 0x0004)) == 0;
             bool edge = st && !prev_st[p]; prev_st[p] = st;
-            if (!sm || inject > 0) { force_hp[p] = 0; continue; }
+            if (!sm || inject > 0 || r[RAM_ST[p]] != 3) { force_hp[p] = 0; continue; }
             uint16_t hp = p ? 0x1000 : 0x0010, btn0 = p ? 0x7000 : 0x0070, btn2 = p ? 0x0030 : 0x0003;
             bool normal = ((tu.in0 & btn0) != btn0) || ((tu.in2 & btn2) != btn2);
             if (edge) { force_hp[p] = 4; custom[p] = true; pv_plain[p] = false; }
@@ -425,7 +430,7 @@ struct FrontMenu {
     }
     void apply_colors(TUnit &tu)
     {
-        const uint16_t *r = tu.ram_data(), *gm = tu.pal_game_data(); uint16_t *pal = tu.pal_data(); const int mode = r[0x601f];
+        const uint16_t *r = tu.ram_data(), *gm = tu.pal_game_data(); uint16_t *pal = tu.pal_data(); const int mode = sel_mode(r);
         const bool on = opt_ && fc.have && mode >= 1 && mode <= 4;
         for (int b = 0; b < 128; b++) {
             const uint16_t *g = gm + b * 256; uint16_t *o = pal + b * 256, *put = &ce_put[(size_t)b * 64];
@@ -475,7 +480,7 @@ struct FrontMenu {
         }
         mode0_n = 0;
         if (versus_pending && inject <= 0) { versus = true; versus_pending = false; }
-        if (versus && mode == 4 && vs_stage >= 0) r[0x61ac] = (uint16_t)vs_stage;
+        if (versus && vs_stage >= 0 && sg_put > 0) { sg_put--; r[0x61ac] = (uint16_t)vs_stage; }
         // The loser's CONTINUE countdown (0x6b1b, 9..0) is shown either as its own game mode (2) or, after a 2-player match, inside the fight
         // scene (mode 1) by a state whose handler address sits in word 0x6873 (57376 = the "PRESS START TO KONTINUE" screen; 0x6b1b is also the
         // round timer's tens digit, so the word alone cannot tell them apart). Either way it is held until somebody presses START.

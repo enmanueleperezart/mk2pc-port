@@ -35,6 +35,8 @@ Packages for Windows, macOS (Intel; also runs on Apple Silicon through Rosetta) 
 (or the *Actions* tab → *Build* → artifacts). macOS/Windows builds are not signed: macOS → right click → Open; Windows → More info → Run anyway.
 
 ## Features
+What changed in each version: [CHANGELOG.md](CHANGELOG.md).
+
 - Main menu (START on the title screen): ARCADE, VERSUS, PRACTICE (infinite life and time), COLOR EDIT, OPTION.
 - VERSUS with stage selection: the ten stages, Goro's Lair included, or RANDOM.
 - Color Edit: your own colours for every fighter, kept in fades and fatalities.
@@ -70,4 +72,4 @@ internos en la carpeta de ROMs (tabla de arriba), o elige esa carpeta cuando la 
 
 La primera vez tarda unos 30 segundos: el programa crea, a partir de tu ROM, la pantalla de título animada, los datos de Color Edit, las imágenes
 de los escenarios (VERSUS deja elegir entre los diez, con Goro's Lair, o RANDOM) y el icono (un retrato de personaje, fijo en la app si la compilas en tu Mac con tus ROMs); las fuentes de los menús se leen de la ROM en cada arranque. Nada de eso viaja con el programa. Los paquetes se compilan en
-GitHub (pestaña *Releases*).
+GitHub (pestaña *Releases*). Los cambios de cada versión están en [CHANGELOG.md](CHANGELOG.md).

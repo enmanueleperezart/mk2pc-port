@@ -8,3 +8,20 @@
 # The Portal: las columnas (paleta 19) son dos piezas de 20x97 apiladas por el propio juego. Al saltar, la camara baja la pila y la columna queda cortada en seco con negro encima:
 # se repite la pieza una altura mas arriba (up) solo sobre pixeles vacios y solo dentro de la pagina visible.
 5a1a528 20x97 up
+
+# The Pit II: el puente acaba justo en el centro de un farol, y ahi el juego solo dibuja su mitad. Con el torpedo de Raiden la camara se pasa del limite y se ve el corte. El farol es
+# simetrico: se repite en espejo cada una de sus tres piezas (farol con pinchos, suelo, y costillas de debajo). En los faroles enteros la copia cae justo donde ya esta la otra mitad.
+59bda7a 100x38 right 6 plain
+59bda7a 100x38 left 6 flipped
+59c33ae 100x24 right 0 flipped
+59c33ae 100x24 left 0 plain
+59bf90e 56x67 right 0 plain
+59bf90e 56x67 left 0 flipped
+# ...y con la camara muy rapida el juego coloca tarde el tramo de suelo siguiente (unos cuadros): se cubre con el tramo vecino.
+59cc7ea 92x23 left 3 plain
+59cc7ea 92x23 right 3 flipped
+# ...y lo mismo con la barandilla de delante, hecha de tramos con pinchos y de costillas.
+59c6696 132x42 chain 59bf90e 56x67
+
+# Finales de los luchadores, segunda pantalla: a la pared le falta la baldosa que va despues de la octava de la fila de arriba (hueco negro junto al marco).
+5caa890 52x50 tile 347 478 50 0

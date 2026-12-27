@@ -55,6 +55,16 @@ public:
     void death_colors();
     void reptile_portrait(); int rep_blk[2] = {-1, -1}; uint16_t rep_put[2][128] = {};
     void keep_sky();
+    int ke_t = 0, ke_whites = 0, ke_drawn = 0; long ke_sum = 0; uint16_t ke_sky = 0; bool ke_new = true, ke_dark = false, ke_flash = false, ke_black = false, ke_armed = false; int ke_page = 0, ke_left = 0;   // Shao Kahn's end (see kahn_ending)
+    std::vector<std::pair<uint16_t, int>> ke_ix;             // colours of the arena on screen and how many pixels each has
+    std::vector<uint16_t> ke_fb, ke_pal;                     // the page of the story on screen, and its colours
+    void ending_pages();
+    bool ke_grey = false, ke_going = false;
+    std::vector<uint16_t> fs_prev; uint32_t fs_portal = 0; int fs_marks = 0, fs_quiet = 0, fs_t = 0, fs_gone = 0, fs_ref = 0, fs_new = 0; uint16_t fs_sky = 0; bool fs_white = false, fs_empty = false;   // flashes in a fight (see fight_flash)
+    int junk_draw = 0, junk_n = 0;                           // hidden until the new picture is complete
+    void fight_flash();
+    void kahn_ending();
+    void raiden_ending(uint32_t *out) const;
     void battle_plan_ground(uint32_t *out) const;
     bool cont_panel = false;            // the continue panels of a finished 2-player match have begun to be drawn (cleared by reset)
     void ui_cmd(int a, int b);           // any two-byte sound command (a,b) of the sound CPU, e.g. (02,1b) = a voice, (00,id) = music
@@ -102,6 +112,9 @@ private:
     std::unique_ptr<GfxStore> gfx_;   // 12 MB, ROM_LOAD32_BYTE layout
     std::vector<uint8_t> scratch;     // sprite span buffer
     std::vector<uint16_t> ext_vram;   // scratch page for mirrored sprite extensions (see Fills::SprExt)
+    struct ChainPiece { uint32_t frame; int x0, x1; bool flip, tile; DmaState s; int bpp, command, zero, nonz; };
+    std::vector<ChainPiece> chain_pg[2];      // the pieces of the rail (Fills::Chain) on each of the two display pages
+    void complete_chain(int row0, int col0);
     void extend_sprite(const struct DmaState &s, int bpp, int command, int zero, int nonz, bool scale);
     std::vector<uint32_t> ovl, ofb;   // mod overlay in vram space (K x), and as scanned out
     std::vector<uint16_t> ownv;       // vram value a mod pixel was drawn over (valid while vram still equals it)

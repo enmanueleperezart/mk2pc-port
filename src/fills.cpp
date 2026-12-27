@@ -41,21 +41,6 @@ void Fills::load_nodim(const std::string &dir)
     fclose(f);
 }
 
-bool Fills::nodim_skip(const uint16_t *pal, uint32_t pi, uint16_t v) const
-{
-    int blk = (pi >> 8) & 127; if (!nodim_blk[blk]) return false;
-    uint16_t o = pal[pi];
-    int os = (o >> 10 & 31) + (o >> 5 & 31) + (o & 31), ns = (v >> 10 & 31) + (v >> 5 & 31) + (v & 31);
-    if (os < 12 || ns * 100 > os * 70) return false;               // only a sudden, deep darkening (a normal fade moves in small steps)
-    for (auto &d : nodim) {
-        if (d.block != blk) continue;
-        bool ok = true;
-        for (auto &sg : d.sig) if (pal[(size_t)(blk << 8) + sg.first] != sg.second) { ok = false; break; }
-        if (ok) return true;
-    }
-    return false;
-}
-
 void Fills::load_whitefx(const std::string &dir)
 {
     whitefx.clear();
@@ -93,15 +78,18 @@ void Fills::load(const std::string &dir)
 
 void Fills::load_sprext(const std::string &dir)
 {
-    sprext.clear();
+    sprext.clear(); chain = Chain(); tiles.clear();
     FILE *f = fopen((dir + "/sprext.txt").c_str(), "r");
     if (!f) return;
     char l[256];
     while (fgets(l, sizeof l, f)) {
         if (l[0] == '#') continue;
-        unsigned off; int w, h, shift = 0; char side[16];
-        if (sscanf(l, "%x %dx%d %15s %d", &off, &w, &h, side, &shift) < 4) continue;
-        SprExt x; x.off = off; x.w = w; x.h = h; x.left = strcmp(side, "right") != 0; x.shift = shift; x.vert = !strcmp(side, "up") ? -1 : !strcmp(side, "down") ? 1 : 0;
+        { unsigned o; Tile q; if (sscanf(l, "%x %dx%d tile %d %d %d %d", &o, &q.w, &q.h, &q.x, &q.y, &q.dx, &q.dy) == 7) { q.off = o; tiles.push_back(q); continue; } }
+        unsigned c0, c1; int cw, ch, dw, dh;
+        if (sscanf(l, "%x %dx%d chain %x %dx%d", &c0, &cw, &ch, &c1, &dw, &dh) == 6) { chain.off[0] = c0; chain.off[1] = c1; chain.w[0] = cw; chain.w[1] = dw; chain.h[0] = ch; chain.h[1] = dh; continue; }
+        unsigned off; int w, h, shift = 0; char side[16], fl[16] = "";
+        if (sscanf(l, "%x %dx%d %15s %d %15s", &off, &w, &h, side, &shift, fl) < 4) continue;
+        SprExt x; x.off = off; x.w = w; x.h = h; x.left = strcmp(side, "right") != 0; x.shift = shift; x.vert = !strcmp(side, "up") ? -1 : !strcmp(side, "down") ? 1 : 0; x.flip = !strcmp(fl, "plain") ? 0 : !strcmp(fl, "flipped") ? 1 : -1;
         sprext.push_back(x);
     }
     fclose(f);
@@ -318,45 +306,6 @@ void Fills::extend_layer(const Edge &e, const EdgeReg &r, const uint16_t *fb, ui
             rgba[y * W + dx] = rgba[y * W + sx];
         }
     }
-}
-
-long Fills::nodim_frame_end(uint16_t *palette)
-{
-    if (!nodim_any) return 0;
-    auto lum = [](uint16_t v) { return (int)(v >> 10 & 31) + (int)(v >> 5 & 31) + (int)(v & 31); };
-    uint32_t hud = 0; for (int i = 0; i < 256; i++) hud += lum(palette[256 + i]);
-    bool hud_dim = hud_prev > 150 && hud * 100 < hud_prev * 99;      // the whole screen is fading (normal fade out): never interfere
-    hud_prev = hud;
-    long given = 0;
-    for (auto &d : nodim) {
-        uint16_t *cur = palette + (size_t)d.block * 256;
-        if (d.snap.size() != 256) { d.snap.assign(cur, cur + 256); d.held = 0; continue; }
-        bool stage = !d.sig.empty();
-        for (auto &sg : d.sig) if (sg.first < 0 || sg.first > 255 || d.snap[sg.first] != sg.second) { stage = false; break; }
-        if (!stage) { d.snap.assign(cur, cur + 256); d.held = 0; continue; }
-        // only the entries that changed since the last frame count (a fatality dims part of a block, the rest keeps its colours)
-        long ssum = 0, csum = 0; int n = 0;
-        for (int i = 0; i < 256; i++) if (cur[i] != d.snap[i] && lum(d.snap[i]) >= 12) { ssum += lum(d.snap[i]); csum += lum(cur[i]); n++; }
-        double k = ssum > 0 ? (double)csum / (double)ssum : 1.0;
-        if (getenv("NODIMLOG") && n) fprintf(stderr, "NODIM %s blk=%02x k=%.2f changed=%d hud_dim=%d held=%d\n", d.name.c_str(), d.block, k, n, (int)hud_dim, d.held);
-        bool dim = n >= 8 && k >= 0.2 && k <= 0.95 && !hud_dim && d.held < 600;
-        if (dim) {
-            int good = 0;
-            for (int i = 0; i < 256; i++) {
-                if (cur[i] == d.snap[i] || lum(d.snap[i]) < 12) continue;
-                bool ok = true;
-                for (int sh = 0; sh <= 10; sh += 5) { double want = (double)(d.snap[i] >> sh & 31) * k, got = (double)(cur[i] >> sh & 31); if (got < want - 2.5 - want * 0.2 || got > want + 2.5 + want * 0.2) { ok = false; break; } }
-                if (ok) good++;
-            }
-            dim = good * 100 >= n * 85;
-        }
-        if (dim) {
-            for (int i = 0; i < 256; i++) if (cur[i] != d.snap[i] && lum(cur[i]) < lum(d.snap[i])) { given += lum(d.snap[i]) - lum(cur[i]); cur[i] = d.snap[i]; }
-            for (int i = 0; i < 256; i++) if (cur[i] != d.snap[i]) d.snap[i] = cur[i];     // brightened / animated entries are accepted
-            d.held++;
-        } else { d.snap.assign(cur, cur + 256); d.held = 0; }
-    }
-    return given;
 }
 
 

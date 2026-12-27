@@ -168,7 +168,7 @@ void TUnit::write16(uint32_t a, uint16_t v)
     if (a >= 0xc0000000 && a < 0xc0000200) { if (cpu.pc_log && getenv("IOW")) fprintf(stderr, "IOW reg=%x v=%04x pc=%08x\n", (a - 0xc0000000) >> 4, v, cpu.ppc()); cpu.io_register_w((a - 0xc0000000) >> 4, v); return; }
     if (a >= 0x01000000 && a < 0x01400000) { if (cpu.pc_log && getenv("RAMW")) fprintf(stderr, "W %05x %04x pc=%08x\n", (a - 0x01000000) >> 4, v, cpu.ppc()); ram[(a - 0x01000000) >> 4] = v; return; }
     if (a >= 0x01400000 && a < 0x01420000) { cmos[(a - 0x01400000) >> 4] = v; return; }
-    if (a >= 0x01800000 && a < 0x01880000) { uint32_t pi = (a - 0x01800000) >> 4; if (fills.nodim_any && fills.nodim_skip(palette.data(), pi, v)) return; if (palette[pi] != v) { pal_ch++; { uint16_t o = palette[pi]; pal_d += (v >> 10 & 31) + (v >> 5 & 31) + (v & 31) - (o >> 10 & 31) - (o >> 5 & 31) - (o & 31); } pal_bl[(pi >> 14) & 1] |= 1ull << ((pi >> 8) & 63); } palette[pi] = v; pal_game[pi] = v; return; }
+    if (a >= 0x01800000 && a < 0x01880000) { uint32_t pi = (a - 0x01800000) >> 4; if (palette[pi] != v) { pal_ch++; { uint16_t o = palette[pi]; pal_d += (v >> 10 & 31) + (v >> 5 & 31) + (v & 31) - (o >> 10 & 31) - (o >> 5 & 31) - (o & 31); } pal_bl[(pi >> 14) & 1] |= 1ull << ((pi >> 8) & 63); } palette[pi] = v; pal_game[pi] = v; return; }
     if (a >= 0x01a80000 && a < 0x01a80100) { dma_write((a - 0x01a80000) >> 4, v); return; }
     if ((a >= 0x01b00000 && a < 0x01b00020) || (a >= 0x01f00000 && a < 0x01f00020)) {
         control = v;
@@ -197,6 +197,33 @@ void TUnit::dma_write(int offset, uint16_t data)
     dma_start();
 }
 
+// (Called when a page starts to be shown.) A rail that covers the screen from side to side but for a gap at one edge: the next piece is late.
+void TUnit::complete_chain(int row0, int col0)
+{
+    auto &v = chain_pg[(((row0 - 505) & 511) < 254) ? 0 : 1]; if (v.size() < 3 || frame - v.back().frame > 6) return;
+    int lo = 9999, hi = -9999; const ChainPiece *tile = nullptr; for (auto &q : v) {
+        const int w = q.x1 - q.x0 + 1;                                                            // half an arch already has its other half (extend_sprite)
+        lo = std::min(lo, !q.tile && q.flip ? q.x0 - w : q.x0); hi = std::max(hi, !q.tile && !q.flip ? q.x1 + w : q.x1); if (q.tile) tile = &q;
+    }
+    if (!tile) return;
+    if (ext_vram.size() != 512 * 512) ext_vram.assign(512 * 512, 0);
+    const uint32_t start = tile->s.offset >> 3, len = (uint32_t)tile->s.height * ((uint32_t)tile->s.width * (tile->bpp ? tile->bpp : 8) + 8) / 8 + 16;
+    std::vector<uint8_t> data(len + 64, 0);                                                       // the graphics of the piece, read again (the DMA buffer holds another one now)
+    if (lo > col0 || hi < col0 + W - 1) gfx_->read(start, data.data(), len);
+    for (int side = 0; side < 2; side++) {
+        const int gap = side ? col0 + W - 1 - hi : lo - col0; if (gap <= 0 || gap > tile->s.width) continue;
+        DmaState s = tile->s; s.gfxrom = data.data() - start; const int x0 = side ? hi + 1 : lo - s.width;                     // on the left the arcade uses the flipped piece, on the right the plain one
+        s.xpos = (side ? x0 : x0 + s.width - 1) & 0x3ff;
+        for (int r = 0; r < s.height; r++) memset(&ext_vram[(size_t)((s.ypos + r) & 0x1ff) * 512], 0, 512 * 2);
+        dma_draw(s, ext_vram.data(), tile->bpp, side == 0, (tile->command & 0x80) != 0, false, tile->zero, tile->nonz);
+        for (int r = 0; r < s.height; r++) {
+            const int y = (s.ypos + r) & 0x1ff; if (((y - row0) & 511) >= H) continue;
+            uint16_t *dst = &vram[(size_t)y * 512], *src = &ext_vram[(size_t)y * 512];
+            for (int x = std::max(x0, 0); x < std::min(x0 + s.width, 512); x++) { const uint16_t d = dst[x] & 0x7fff; if (src[x] && (d == 0 || d == 0x3f)) dst[x] = src[x]; }
+        }
+    }
+    v.clear();
+}
 // The sprite is drawn again as its own mirror image next to the edge the rule names. It is drawn into a scratch page first and only the pixels that nothing has drawn yet
 // (VRAM 0 or the page-clear colour 0x3f) are copied over, so whatever the game puts there itself is never covered.
 void TUnit::extend_sprite(const DmaState &s0, int bpp, int command, int zero, int nonz, bool scale)
@@ -204,7 +231,7 @@ void TUnit::extend_sprite(const DmaState &s0, int bpp, int command, int zero, in
     const bool xf = (command & 0x10) != 0;
     if (ext_vram.size() != 512 * 512) ext_vram.assign(512 * 512, 0);
     for (const Fills::SprExt &e : fills.sprext) {
-        if (e.off != s0.offset || e.w != s0.width || e.h != s0.height) continue;
+        if (e.off != s0.offset || e.w != s0.width || e.h != s0.height || (e.flip >= 0 && e.flip != (int)xf)) continue;
         // an unflipped sprite covers [x, x+w), a flipped one (x-w, x]; the copy is the mirror image about the edge the rule names
         DmaState s = s0;
         if (e.vert) {   // tiled column: the same sprite repeated one height above/below itself (the game stacks these pieces itself), kept inside the page it is drawn on
@@ -269,7 +296,7 @@ void TUnit::dma_start()
         // fetch the source bytes this sprite can touch into a contiguous buffer
         {
             int bpe = bpp ? bpp : 8;
-            uint32_t rows = (dmareg[10] == 0 && dmareg[11] == 0) ? (uint32_t)s.height : (((uint32_t)s.height * (uint32_t)s.ystep) >> 8) + 2;
+            uint32_t rows = (uint32_t)s.height + 1;   // the height is always in source rows, also when the sprite is enlarged
             uint64_t bits = (uint64_t)rows * ((uint64_t)s.width * bpe + 8) + 32;
             uint32_t start = off >> 3;
             uint64_t len = bits / 8 + 8;
@@ -323,6 +350,18 @@ void TUnit::dma_start()
                         if (put) break; }
                 }
             }
+        }
+        if (!scale) for (auto &q : fills.tiles) if (off == q.off && s.width == q.w && s.height == q.h && s.xpos == q.x && !((s.ypos - q.y) & 0xff)) {
+            if (ext_vram.size() != 512 * 512) ext_vram.assign(512 * 512, 0);
+            DmaState c = s; c.xpos = (s.xpos + q.dx) & 0x3ff; c.ypos = (s.ypos + q.dy) & 0x1ff; c.topclip = 0; c.botclip = 511; c.leftclip = 0; c.rightclip = 511;
+            for (int r = 0; r < s.height; r++) memset(&ext_vram[(size_t)((c.ypos + r) & 0x1ff) * 512], 0, 512 * 2);
+            dma_draw(c, ext_vram.data(), bpp, (command & 0x10) != 0, (command & 0x80) != 0, false, zero, nonz);
+            for (int r = 0; r < s.height; r++) { const int y = (c.ypos + r) & 0x1ff; for (int xx = 0; xx < 512; xx++) if (const uint16_t p = ext_vram[(size_t)y * 512 + xx]) { uint16_t &d = vram[(size_t)y * 512 + xx]; if (!(d & 0x7fff) || (d & 0x7fff) == 0x3f) d = p; } }
+        }
+        if (!scale) for (int k = 0; k < 2; k++) if (fills.chain.off[k] && off == fills.chain.off[k] && s.width == fills.chain.w[k] && s.height == fills.chain.h[k]) {
+            auto &v = chain_pg[(((s.ypos - 505) & 511) < 254) ? 0 : 1]; const bool fl = (command & 0x10) != 0; int x = s.xpos & 0x3ff; if (x >= 768) x -= 1024;
+            v.erase(std::remove_if(v.begin(), v.end(), [this](const ChainPiece &q) { return frame - q.frame > 1; }), v.end());
+            v.push_back({frame, fl ? x - s.width + 1 : x, fl ? x : x + s.width - 1, fl, k == 0, s, bpp, command, zero, nonz});
         }
         if (!scale && !fills.sprext.empty() && fills.has_sprext(off, s.width, s.height)) extend_sprite(s, bpp, command, zero, nonz, scale);
         {   // pixels this DMA put into the page that is on screen right now ("drawing on the visible page" = transition garbage)
@@ -467,8 +506,8 @@ void TUnit::reptile_portrait()
     }
 }
 // Sky pieces of The Tower, The Pit II and Kahn's Arena (the blocks of fills/nodim.txt): once a fighter has lost, every entry that the game darkens is shown with
-// the colour it had during the fight, so the sky is exactly the same before and during a fatality. (nodim_frame_end alone works step by step and lets the
-// darkest entries go, which raises the contrast of the clouds.) When the life bars fade too it is a normal fade out: nothing is kept.
+// the colour it had during the fight, so the sky is exactly the same before and during a fatality. What the game itself writes is
+// never touched: refusing the "dark" writes left colours of the previous screen in the clouds when the stage was loaded. When the life bars fade too it is a normal fade out: nothing is kept.
 void TUnit::keep_sky()
 {
     auto L = [](uint16_t v) { return (int)(v >> 10 & 31) + (int)(v >> 5 & 31) + (int)(v & 31); };
@@ -516,6 +555,132 @@ void TUnit::flat_sky()
     if (s * 100 >= sky_sum * 97) return;
     uint16_t o = 0; for (int sh = 0; sh <= 10; sh += 5) o |= (uint16_t)(((sky_ref >> sh & 31) * s + sky_sum * 35 / 100) / sky_sum) << sh;   // rounded a little down, like the game does
     palette[0x3f] = o;
+}
+// Shao Kahn's end. The game changes the flat colour of the sky and the drawing of the stage in different frames. (1) In the flashes that shows pieces of a stage, the
+// sky of one stage behind another picture and empty frames of any colour: here a complete stage has its own sky, and with no stage there is only the flash (white, or
+// black around the grey Kahn). (2) When the arena fades out, its sky blinks between black and a purple that goes down at half the speed: here it follows the arena.
+static const int KE_FLASHES = 600;
+void TUnit::kahn_ending()
+{
+    if (ram[0x601f] != 0 || ram[0x60e5] != 13) { if (ke_t && ke_flash) wfx_active = false; ke_t = 0; ke_flash = ke_black = false; ke_armed = ram[0x601f] == 1 && ram[0x60e5] == 13; return; }
+    ke_flash = ke_black = false;
+    if (ke_t == 0) {                                                                // it only begins when the fight with him has just been won (the life bars are written again later)
+        if (!ke_armed || (int16_t)ram[0x5e44] > 0) return;
+        ke_grey = ke_going = false; ke_whites = ke_drawn = ke_page = ke_left = 0; ke_new = true; ke_dark = false; ke_ix.clear(); ke_sum = 0; ke_armed = false;
+    }
+    ke_t++;
+    auto L = [](uint16_t v) { return (int)(v >> 10 & 31) + (int)(v >> 5 & 31) + (int)(v & 31); };
+    const uint16_t g = pal_game[0x3f]; palette[0x3f] = g; palette[0] = pal_game[0];
+    if (ke_t < KE_FLASHES) {
+        if (!hide_junk) return;
+        int flat = 0; for (int i = 0; i < W * H; i++) { const int p = fb[i] & 0x7fff; flat += p == 0 || p == 0x3f; }
+        const int drawn = W * H - flat;
+        if (drawn < 60) {                                                           // nothing drawn: the flash
+            ke_new = true; ke_dark = false; ke_drawn = 0; ke_flash = true; return;
+        }
+        if (ke_whites < 7 && ke_drawn > 0 && drawn < ke_drawn * 92 / 100) {         // a stage half erased: the flash begins here
+            ke_whites++; ke_drawn = 0; ke_new = true; ke_flash = true; return;
+        }
+        if (ke_whites >= 7 && !ke_grey) {                                           // the arena goes: its colours change first, then it is erased in pieces, then the grey Kahn
+            if (drawn < 60 || drawn >= W * H / 5) {
+                long moved = 0; for (int i = 0; i < W * H; i++) { const int p = fb[i] & 0x7fff; moved += p != 0x3f && pal_game[p] != game_pal[p]; }
+                if (ENVON("KE_DEBUG")) fprintf(stderr, "KE t=%d drawn=%d ref=%d moved=%ld\n", ke_t, drawn, ke_drawn, moved);
+                if (ke_drawn > 0 && (ke_going || moved > W * H / 20 || drawn < ke_drawn * 92 / 100)) { ke_going = true; ke_black = true; return; }
+            } else ke_grey = true;
+        }
+        if (drawn < W * H / 2) {                                                    // only figures, no stage behind them
+            if (L(g) == 0) ke_dark = true; else if (L(g) >= 88) ke_dark = false;
+            palette[0x3f] = ke_dark ? 0 : 0x7fff; ke_new = true; return;
+        }
+        ke_drawn = std::max(ke_drawn, drawn); ke_dark = false;
+        if (ke_new && L(g) < 88) { ke_sky = g; ke_new = false; }
+        palette[0x3f] = ke_sky; return;
+    }
+    if (ke_ix.empty()) {
+        std::vector<int> n(0x8000, 0); for (int i = 0; i < W * H; i++) n[fb[i] & 0x7fff]++;
+        for (int i = 0x1900; i < 0x2200; i++) if (n[i]) ke_ix.push_back({(uint16_t)i, n[i]});
+        if (ke_ix.empty()) return;
+    }
+    long s = 0; for (auto &e : ke_ix) s += (long)L(pal_game[e.first]) * e.second;
+    if (ke_sum == 0) { ke_sum = s; ke_sky = g; return; }
+    if (ke_sum < 0) { if (ke_sum > -20 && s == 0) { ke_sum--; palette[0x3f] = 0; } else ke_sum = -20; if (hide_junk) ending_pages(); return; }   // the fade is over: the pages with the story follow
+    if (s * 200 >= ke_sum * 199) { if (L(g) > 0) ke_sky = g; return; }
+    uint16_t o = 0; for (int sh = 0; sh <= 10; sh += 5) o |= (uint16_t)(((ke_sky >> sh & 31) * s + ke_sum / 2) / ke_sum) << sh;
+    palette[0x3f] = o; if (s * 100 < ke_sum) ke_sum = -1;
+}
+// Flashes in a fight (explosions of the fatalities, the change of scene of The Pit II, the portal that leads to Goro's Lair). The game turns the flat colour white (or
+// black) while the stage is still there, and gives it its colour back while the stage is not: the sky blinks alone and then the screen is empty or black.
+// Here the stage keeps its sky until it is erased, and from then until something is drawn again there is only the white flash.
+void TUnit::fight_flash()
+{
+    fs_white = false;
+    if (!hide_junk || (ram[0x601f] != 1 && ram[0x60dc] != 1) || ke_t > 0) { fs_t = fs_ref = fs_marks = 0; return; }
+    auto L = [](uint16_t v) { return (int)(v >> 10 & 31) + (int)(v >> 5 & 31) + (int)(v & 31); };
+    const uint16_t g = pal_game[0x3f], was = game_pal[0x3f];
+    int drawn = 0, rows = 0;
+    for (int y = 0; y < H; y++) { int n = 0; for (int x = 0; x < W; x++) { const int p = fb[y * W + x] & 0x7fff; n += p != 0 && p != 0x3f; } drawn += n; rows += n > W * 85 / 100; }
+    if (fs_marks >= 3 && ram[0x61ac] == 1 && fs_prev.size() == fb.size() && drawn < fs_ref - 4500) { fb = fs_prev; fs_marks = 0; return; }   // the big question mark is missing in one frame, just before it shrinks
+    if (fs_t == 0) {
+        bool jump = false;
+        if (g != was && fs_ref > W * H * 3 / 10 && drawn > fs_ref * 9 / 10 && (L(g) >= 84 || (L(g) == 0 && L(was) > 0 && last_lum >= 3 * 600))) {     // (not the end of a fade out)
+            int n = 0; for (int i = 0; i < 0x8000 && n < 4; i++) n += pal_game[i] != game_pal[i];
+            jump = n < 4;
+            if (!jump && L(g) >= 84) {                                              // the colours of the explosion can be loaded in the same frame: what counts is that the stage has not changed
+                int m = 0; for (int i = 0; i < W * H; i++) { const int p = fb[i] & 0x7fff; m += p != 0 && p != 0x3f && pal_game[p] != game_pal[p]; }
+                jump = m < W * H / 50;
+            }
+        }
+        if (!jump) { fs_ref = drawn; fs_sky = palette[0x3f]; if (fs_marks && ++fs_quiet > 40) { fs_marks = 0; fs_prev.clear(); } if (fs_marks >= 3) fs_prev = fb; return; }
+        fs_t = 1; fs_gone = 0; fs_empty = false;
+    } else fs_t++;
+    if (fs_gone == 0 && drawn > fs_ref * 85 / 100) {                                // the stage is still there
+        if (fs_t > 4 || g == fs_sky) { fs_t = 0; fs_ref = drawn; return; }          // it was not a flash: the sky really has that colour
+        palette[0x3f] = fs_sky; return;
+    }
+    fs_gone++;
+    if (drawn > fs_ref * 85 / 100 || fs_gone > 14) { fs_t = 0; fs_ref = drawn; return; }   // the stage again
+    if (drawn < 60) fs_empty = true;
+    else if (fs_empty && L(g) < 84 && ++fs_new > 1) { fs_t = 0; fs_ref = 0; return; }      // another scene (its first frame still has the pose of the previous one)
+    if (drawn < 60 || fs_empty || rows >= 8) { if (drawn < 60) fs_new = 0; fs_white = true; return; }
+    if (fs_t > 1 && fs_gone == 1) { fs_quiet = 0; if (++fs_marks >= 3 && ram[0x61ac] == 1) fs_portal = frame; }
+    palette[0x3f] = palette[0] = 0x7fff;                                            // only figures on the white
+}
+// The two pages of the story and the cast of characters. While one is erased and the next is drawn the game shows loose pieces, and the last page with the
+// colours of the cast: here the screen is black from the moment a page goes until the next one is complete.
+void TUnit::ending_pages()
+{
+    if (ke_page > 2) return;
+    int drawn = 0; for (int i = 0; i < W * H; i++) { const int p = fb[i] & 0x7fff; drawn += p != 0 && p != 0x3f; }
+    long same = 0, moved = 0;
+    if (!ke_fb.empty()) for (int i = 0; i < W * H; i++) if (fb[i] == ke_fb[i]) { same++; moved += pal_game[fb[i] & 0x7fff] != ke_pal[fb[i] & 0x7fff]; }
+    const bool full = drawn > W * H * 9 / 10, old = !ke_fb.empty() && same > W * H * 9 / 10;
+    if (old && moved < 2000) { ke_left = 0; return; }                                 // the page, as it was
+    if (!old && full && ke_page < 2) { ke_page++; ke_left = 0; ke_fb = fb; ke_pal = pal_game; return; }   // a new page, complete
+    if (ke_page == 2 && !old && ++ke_left > 4) { ke_page = 3; ke_fb.clear(); ke_pal.clear(); return; }    // the cast
+    ke_black = true;
+}
+// Raiden's ending: in its two pictures he wears the violet blue of another palette instead of his turquoise (compare the "BATTLE" screen). The sky behind shares colours
+// with the tunic, so the palette cannot simply be changed: the tunic is turned to turquoise inside its outline, keeping its light and folds (and so any fade).
+void TUnit::raiden_ending(uint32_t *out) const
+{
+    struct Pt { int16_t x, y; uint16_t i; };
+    static const Pt SIG1[] = {{60, 105, 0x224}, {90, 140, 0x225}, {120, 150, 0x230}, {75, 190, 0x227}, {100, 195, 0x23f}, {85, 50, 0x26d}, {35, 130, 0x2a9}, {150, 120, 0x21a}, {40, 60, 0x208}, {140, 200, 0x20f}, {90, 70, 0x237}, {60, 75, 0x237}};
+    static const Pt SIG2[] = {{146, 72, 0x298}, {152, 70, 0x2cb}, {149, 50, 0x201}, {100, 40, 0x240}, {200, 60, 0x27d}, {260, 30, 0x256}, {300, 90, 0x20d}, {80, 120, 0x201}, {220, 130, 0x237}, {143, 85, 0x2b8}};
+    auto is = [&](const Pt *p, int n) { for (int k = 0; k < n; k++) if ((fb[(size_t)p[k].y * W + p[k].x] & 0x7fff) != p[k].i) return false; return true; };
+    const int pic = is(SIG1, (int)(sizeof SIG1 / sizeof *SIG1)) ? 1 : is(SIG2, (int)(sizeof SIG2 / sizeof *SIG2)) ? 2 : 0; if (!pic) return;
+    struct V { float x, y; };
+    static const std::vector<V> BODY = {{51, 100}, {55, 98}, {68, 96.5f}, {70, 97}, {70, 110}, {74, 125}, {114, 125}, {114, 97}, {122, 96.5f}, {126, 98}, {130, 100}, {135, 101}, {135, 116}, {133, 130}, {132, 146}, {130.5f, 151}, {128, 159}, {126.5f, 166}, {122, 174}, {60, 174}, {58, 169}, {55.5f, 165}, {54.5f, 159}, {53, 152}, {51.5f, 146}, {51, 140}},
+        SKIRT = {{61, 180}, {70, 180}, {80, 184}, {90, 187}, {98, 188}, {119, 187}, {121, 193}, {123, 203}, {56, 203}, {59, 195}}, EYES = {{80, 67}, {100, 67}, {100, 74}, {80, 74}},
+        BODY2 = {{140, 47}, {160, 47}, {160, 56}, {155, 61}, {155, 78}, {144, 78}, {144, 63}, {140, 58}};
+    auto in = [](const std::vector<V> &p, float x, float y) { bool c = false; for (size_t i = 0, j = p.size() - 1; i < p.size(); j = i++) if ((p[i].y > y) != (p[j].y > y) && x < (p[j].x - p[i].x) * (y - p[i].y) / (p[j].y - p[i].y) + p[i].x) c = !c; return c; };
+    const int x0 = pic == 1 ? 50 : 140, x1 = pic == 1 ? 136 : 160, y0 = pic == 1 ? 66 : 47, y1 = pic == 1 ? 204 : 79;
+    for (int y = y0; y < y1; y++) for (int x = x0; x < x1; x++) {
+        const float cx = x + .5f, cy = y + .5f;
+        if (pic == 1 ? !(in(BODY, cx, cy) || in(SKIRT, cx, cy) || in(EYES, cx, cy)) : !in(BODY2, cx, cy)) continue;
+        uint32_t &o = out[(size_t)y * W + x]; const int r = o & 255, g = o >> 8 & 255, b = o >> 16 & 255;
+        if (b * 10 < g * 13 || b * 10 < r * (pic == 1 ? 14 : 25) || (o & 0xffffff) == 0) continue;            // only what is blue
+        o = 0xff000000u | (uint32_t)(b * 94 / 100) << 16 | (uint32_t)std::min(255, b * 80 / 100 + g * 10 / 100) << 8 | (uint32_t)(r * 20 / 100);
+    }
 }
 // Battle Plan: what the game does not draw shows one flat colour. Over the horizon that is right (it is the body of the black clouds), but the valley under
 // it ends in another dark tone, so the picture was cut in a straight line at the bottom. Under the horizon the flat colour is the dark tone the
@@ -584,7 +749,7 @@ void TUnit::scanline_out(int vcount)
     const uint16_t *src = &vram[(rowaddr << 9) & 0x3fe00];
     int y = vcount - 20;
     if (y < 0 || y >= H) return;
-    if (y == 0) disp_row0 = rowaddr & 0x1ff;
+    if (y == 0) { disp_row0 = rowaddr & 0x1ff; if (fills.chain.off[0]) complete_chain(disp_row0, (int)(coladdr * 2 & 0x1ff)); }
     int heblnk = cpu.ioreg(REG_HEBLNK) * 2, hsblnk = cpu.ioreg(REG_HSBLNK) * 2;
     coladdr <<= 1;
     const int K = mods.max_k;
@@ -641,9 +806,10 @@ void TUnit::run_frame()
         run_cycles(n);
     }
     tear_last = tear_acc; tear_acc = 0;
-    if (fills.nodim_any) pal_d += (int)fills.nodim_frame_end(palette.data());
     keep_sky();
     flat_sky();
+    kahn_ending();
+    fight_flash();
     death_colors();
     reptile_portrait();
     {   // screen-change detection (see junk_active)
@@ -673,6 +839,8 @@ void TUnit::run_frame()
                 if (wfx_timer > 90) wfx_active = false;
             }
         }
+        if (ke_t > 0 && ke_t < KE_FLASHES) { junk_active = junk_armed = false; wfx_active = ke_flash; junk_hold = junk_wait = 0; pal_ch = 0; pal_d = 0; pal_bl[0] = pal_bl[1] = 0; }   // the flashes are part of the scene
+        if (fs_t > 0) { junk_active = junk_armed = wfx_active = false; junk_hold = junk_wait = 0; pal_ch = 0; pal_d = 0; pal_bl[0] = pal_bl[1] = 0; }
         if (junk_hold > 0) junk_hold--;
         if (junk_wait > 0) junk_wait = (cur_fbh != last_fbh) ? 0 : junk_wait - 1;   // keep hiding until the picture itself changes (max 3 frames)
         // One fighter down and the other standing: the scene does not change, but when Raiden's lightning (win pose) goes out the whole stage gets its light back in
@@ -716,12 +884,18 @@ void TUnit::run_frame()
             junk_timer++;
             if ((pal_ch >= 8 && pal_d > 0) || junk_timer > 120) {   // bulk palette load of the new screen
                 junk_active = false;
+                if (ram[0x601f] == 1 && pal_ch < 300 && fs_portal && frame - fs_portal < 3000) { junk_draw = 12; junk_n = -1; }      // (the way to Goro's Lair) the old picture is still there: see below
                 // a big load (e.g. battle plan -> fight) arrives before the new picture is drawn: keep hiding while it is built (3 frames)
                 if (pal_ch >= 300 && pal_d > 0 && junk_hold < 3) junk_hold = 3;
             }
         }
         if (ENVON("JUNK_DEBUG") && pal_ch >= 50) fprintf(stderr, "PALD %u n=%u nb=%d d=%d\n", frame, pal_ch, nb, pal_d);
         { long sum = 0; for (int k = 0; k < 600; k++) { uint16_t c = palette[fb[(k * 167) % (W * H)] & 0x7fff]; sum += (c >> 10 & 31) + (c >> 5 & 31) + (c & 31); } last_lum = sum; }
+        if (junk_draw > 0) {                                                            // hidden until the new picture is there and complete
+            int n = 0; for (int i = 0; i < W * H; i++) { const int p = fb[i] & 0x7fff; n += p != 0 && p != 0x3f; }
+            junk_draw = cur_fbh != last_fbh && n > W * H * 4 / 10 && junk_n > W * H * 4 / 10 && abs(n - junk_n) < W * H / 30 ? 0 : junk_draw - 1;
+            junk_n = n;
+        }
         last_fbh = cur_fbh;
         prev_pal_ch = pal_ch; pal_ch = 0; pal_d = 0; pal_bl[0] = pal_bl[1] = 0;
     }
@@ -841,13 +1015,15 @@ void TUnit::export_sprite(const DmaState &s, int bpp, int command, uint32_t off)
 void TUnit::render_rgba(uint32_t *out)
 {
     const int S = render_scale();
+    if (hide_junk && fs_white) { for (size_t i = 0; i < (size_t)W * S * H * S; i++) out[i] = 0xffffffffu; return; }
+    if (hide_junk && ke_black) { for (size_t i = 0; i < (size_t)W * S * H * S; i++) out[i] = 0xff000000u; return; }
     if (hide_junk && wfx_active) { for (size_t i = 0; i < (size_t)W * S * H * S; i++) out[i] = 0xffffffffu; return; }
     if (hide_junk && junk_wait > 0 && !junk_active && junk_hold <= 0 && hold_pal.size() == palette.size()) {   // hard cut: the old picture stays, with its own colours,
         junk_wait = -junk_wait; palette.swap(hold_pal);                                                         // until the new one is drawn (no black blink)
         render_rgba(out);
         palette.swap(hold_pal); junk_wait = -junk_wait; return;
     }
-    if (hide_junk && (junk_active || junk_hold > 0 || junk_wait > 0)) { for (size_t i = 0; i < (size_t)W * S * H * S; i++) out[i] = junk_color; return; }
+    if (hide_junk && (junk_active || junk_hold > 0 || junk_wait > 0 || junk_draw > 0)) { for (size_t i = 0; i < (size_t)W * S * H * S; i++) out[i] = junk_color; return; }
     const int a = shadow_alpha < 0 ? 0 : shadow_alpha;
     const uint16_t sc = palette[0x0f];
     const bool hasmods = mods.max_k > 0 && !ofb.empty();
@@ -870,7 +1046,7 @@ void TUnit::render_rgba(uint32_t *out)
                 } else out[i] = tab[c & 0x7fff];
             }
         }
-        battle_plan_ground(out);
+        battle_plan_ground(out); raiden_ending(out);
         fills.apply_gaps(fb.data(), out, W, H);
         fills.edge_fight = (ram[0x601f] == 1) ? (edge_nf = 0, true) : (++edge_nf < 40);
         if (fills.has_edges()) fills.apply_edges(fb.data(), out, W, H, palette.data());
@@ -902,7 +1078,7 @@ void TUnit::render_rgba(uint32_t *out)
                     out[((size_t)(y * S + ky)) * W * S + (size_t)x * S + kx] = px;
                 }
         }
-    if (S == 1) { battle_plan_ground(out); fills.apply_gaps(fb.data(), out, W, H); }
+    if (S == 1) { battle_plan_ground(out); raiden_ending(out); fills.apply_gaps(fb.data(), out, W, H); }
     fills.edge_fight = (ram[0x601f] == 1) ? (edge_nf = 0, true) : (++edge_nf < 40);
     if (S == 1 && fills.has_edges()) fills.apply_edges(fb.data(), out, W, H, palette.data());
 }
