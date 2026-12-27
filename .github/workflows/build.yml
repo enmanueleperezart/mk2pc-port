@@ -8,6 +8,11 @@ on:
     tags: ['v*']
 permissions:
   contents: write
+# SDL2 is the official release, with a fixed version and checksum. The "SDL2" packages of MSYS2 and Homebrew are now sdl2-compat, a layer that needs SDL3 installed:
+# an app that carries only that layer does not start on other computers.
+env:
+  SDL2: '2.32.10'
+  SDL2_URL: https://github.com/libsdl-org/SDL/releases/download/release-2.32.10
 jobs:
   windows:
     runs-on: windows-latest
@@ -19,16 +24,46 @@ jobs:
           msystem: MINGW64
           update: true
           install: >-
-            mingw-w64-x86_64-gcc mingw-w64-x86_64-cmake mingw-w64-x86_64-ninja mingw-w64-x86_64-SDL2 zip
+            mingw-w64-x86_64-gcc mingw-w64-x86_64-cmake mingw-w64-x86_64-ninja zip
+      - name: SDL2
+        run: |
+          cd /tmp
+          curl -fsSL --retry 3 -o sdl2.tar.gz "$SDL2_URL/SDL2-devel-$SDL2-mingw.tar.gz"
+          echo "83a5d74012311edc3c0d40ea6faecbe57ad692aa033fa5dc273cc937e3938ff2  sdl2.tar.gz" | sha256sum -c -
+          tar xzf sdl2.tar.gz
+          cp -r "SDL2-$SDL2/x86_64-w64-mingw32/." /mingw64/
       - run: tools/make_win.sh
+      - name: Check the package
+        run: |
+          test -f builds/MK2PC-win64/SDL2.dll
+          if grep -aq SDL3 builds/MK2PC-win64/SDL2.dll; then echo "SDL2.dll needs SDL3"; exit 1; fi
       - uses: actions/upload-artifact@v4
         with: { name: MK2PC-win64, path: builds/MK2PC-win64.zip }
   macos:
     runs-on: macos-15-intel   # Intel build (also runs on Apple Silicon through Rosetta)
+    env:
+      MACOSX_DEPLOYMENT_TARGET: '10.15'   # oldest macOS that can run the app
     steps:
       - uses: actions/checkout@v4
-      - run: brew install sdl2
-      - run: chmod +x tools/make_mac_app.sh && tools/make_mac_app.sh --dmg
+      - name: SDL2
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 -o sdl2.tar.gz "$SDL2_URL/SDL2-$SDL2.tar.gz"
+          echo "5f5993c530f084535c65a6879e9b26ad441169b3e25d789d83287040a9ca5165  sdl2.tar.gz" | shasum -a 256 -c -
+          tar xzf sdl2.tar.gz
+          cmake -S "SDL2-$SDL2" -B sdl2-build -DCMAKE_BUILD_TYPE=Release -DSDL_STATIC=OFF -DSDL_TEST=OFF -DCMAKE_INSTALL_PREFIX="$HOME/sdl2"
+          cmake --build sdl2-build -j 4
+          cmake --install sdl2-build
+      - run: chmod +x tools/make_mac_app.sh && CMAKE_PREFIX_PATH="$HOME/sdl2" tools/make_mac_app.sh --dmg
+      - name: Check the package
+        run: |
+          cd "builds/MK2 PC.app/Contents"
+          for f in MacOS/mk2pc Frameworks/libSDL2-2.0.0.dylib; do
+            test -f "$f"
+            v=$(otool -l "$f" | awk '/minos/ {print $2; exit}'); echo "$f: macOS $v"
+            test "$v" = "10.15"
+            if grep -aq SDL3 "$f"; then echo "$f needs SDL3"; exit 1; fi
+          done
       - run: cd builds && zip -qry MK2PC-macos.zip "MK2 PC.app"
       - uses: actions/upload-artifact@v4
         with: { name: MK2PC-macos, path: builds/MK2PC-macos.zip }

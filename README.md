@@ -31,7 +31,7 @@ game itself, the animated **title screen** behind the main menu, the **Color Edi
 (a character portrait). The **menu fonts** are read from the game's graphics ROM every time it starts. A "PREPARING DATA FROM YOUR ROM" screen shows the progress.
 
 ## Download
-Packages for Windows, macOS (Intel; also runs on Apple Silicon through Rosetta) and Linux are built by GitHub Actions: see the **Releases** page
+Packages for Windows, macOS (10.15 or later, Intel; also runs on Apple Silicon through Rosetta) and Linux are built by GitHub Actions: see the **Releases** page
 (or the *Actions* tab → *Build* → artifacts). macOS/Windows builds are not signed: macOS → right click → Open; Windows → More info → Run anyway.
 
 ## Features

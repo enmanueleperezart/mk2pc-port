@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
-  <assemblyIdentity type="win32" name="com.mk2pc.app" version="1.1.0.0"/>
+  <assemblyIdentity type="win32" name="com.mk2pc.app" version="1.1.1.0"/>
   <application xmlns="urn:schemas-microsoft-com:asm.v3">
     <windowsSettings>
       <!-- UTF-8 as the ANSI code page: paths with accents (C:\Users\Jose...) work with fopen / std::filesystem (Windows 10 1903+) -->
